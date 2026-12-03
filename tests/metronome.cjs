@@ -2,7 +2,7 @@
 // Checks the standalone metronome against the real app code, with a fake audio clock and timers.
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
 
-function studio({store}={}){
+function studio({store,fetch}={}){
  const elements=new Map(),listeners={};
  const element=id=>{if(!elements.has(id))elements.set(id,{id,innerHTML:'',textContent:'',value:'',hidden:false,disabled:false,dataset:{},attrs:{},classList:{remove(){},toggle(){}},setAttribute(k,v){this.attrs[k]=v;},removeAttribute(){},focus(){}});return elements.get(id);};
  // Fake audio clock: oscillators record when they would sound; nothing is played.
@@ -10,16 +10,20 @@ function studio({store}={}){
  class AudioContext{
   constructor(){this.state='running';this.currentTime=0;this.sampleRate=44100;this.destination={};}
   resume(){return Promise.resolve();}
-  createBuffer(){return {};}
-  createBufferSource(){return {connect(){},disconnect(){},start(){}};}
-  createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){},disconnect(){}};}
-  createOscillator(){const o={frequency:{value:0},stopped:false,connect(){},disconnect(){},start(at){o.at=at;started.push(o);},stop(at){if(at===undefined)o.stopped=true;}};return o;}
+  createBuffer(channels,length){return {getChannelData:()=>new Float32Array(length)};}
+  createBufferSource(){const src={stopped:false,connect(node){this.output=node;},disconnect(){},start(at){if(at!==undefined){src.at=at;started.push(src);}},stop(at){if(at===undefined)src.stopped=true;}};return src;}
+  decodeAudioData(){return Promise.resolve({});}
+  createDynamicsCompressor(){return {threshold:{},knee:{},ratio:{},attack:{},release:{},connect(){},disconnect(){this.disconnected=true;}};}
+  createDelay(){return {delayTime:{},connect(){},disconnect(){}};}
+  createBiquadFilter(){return {frequency:{},Q:{},connect(){},disconnect(){}};}
+  createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}},connect(node){this.output=node;},disconnect(){}};}
+  createOscillator(){const o={frequency:{value:0,setValueAtTime(value){this.value=value;},exponentialRampToValueAtTime(){}},stopped:false,connect(){},disconnect(){},start(at){o.at=at;started.push(o);},stop(at){if(at===undefined)o.stopped=true;}};return o;}
  }
  // Timers run only when the test says so, so the scheduler can be stepped through time.
  let timerId=0;const timers=new Map();
  const document={hidden:false,body:element('body'),getElementById:element,querySelectorAll:()=>[],querySelector:()=>null,addEventListener(name,fn){(listeners[name]??=[]).push(fn);}};
  const window={AudioContext,addEventListener(name,fn){(listeners['window:'+name]??=[]).push(fn);},scrollTo(){}};
- const context={console,Math,Date,JSON,Promise,Float32Array,Uint8Array,Map,Set,URL,Blob,window,document,location:{hash:''},history:{replaceState(){},pushState(){}},
+ const context={fetch,atob,console,Math,Date,JSON,Promise,Float32Array,Uint8Array,Map,Set,URL,Blob,window,document,location:{hash:''},history:{replaceState(){},pushState(){}},
   setTimeout:(fn)=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),requestAnimationFrame:()=>0,cancelAnimationFrame(){}};
  if(store==='blocked')Object.defineProperty(context,'localStorage',{get(){throw new Error('SecurityError');}});
  else if(store)context.localStorage=store;
@@ -63,15 +67,92 @@ test('tap tempo averages recent taps and restarts after a pause',()=>{
  assert.equal(tap([0,100,200]),220,'Very fast taps are capped');
 });
 test('settings load safely and round-trip',()=>{
- assert.deepEqual(JSON.parse(studio({store:memoryStore({'fretwise.metronome.v1':'{bad'})}).run('JSON.stringify(loadMetronomeSettings())')),{bpm:80,meter:'4/4'});
- assert.deepEqual(JSON.parse(studio({store:memoryStore({'fretwise.metronome.v1':'{"bpm":500,"meter":"9/9"}'})}).run('JSON.stringify(loadMetronomeSettings())')),{bpm:220,meter:'4/4'});
+ assert.deepEqual(JSON.parse(studio({store:memoryStore({'fretwise.metronome.v1':'{bad'})}).run('JSON.stringify(loadMetronomeSettings())')),{bpm:80,meter:'4/4',clickSound:'beep'});
+ assert.deepEqual(JSON.parse(studio({store:memoryStore({'fretwise.metronome.v1':'{"bpm":500,"meter":"9/9"}'})}).run('JSON.stringify(loadMetronomeSettings())')),{bpm:220,meter:'4/4',clickSound:'beep'});
  const blocked=studio({store:'blocked'});
- assert.deepEqual(JSON.parse(blocked.run('JSON.stringify(loadMetronomeSettings())')),{bpm:80,meter:'4/4'});
+ assert.deepEqual(JSON.parse(blocked.run('JSON.stringify(loadMetronomeSettings())')),{bpm:80,meter:'4/4',clickSound:'beep'});
  blocked.run("setMetronomeBpm(100)");assert.equal(blocked.run('metronome.bpm'),100,'A blocked store must not break the controls');
  const store=memoryStore(),s=studio({store});
- s.run("setMetronomeBpm(132);setMetronomeMeter('6/8')");
- assert.deepEqual(JSON.parse(store.data['fretwise.metronome.v1']),{bpm:132,meter:'6/8'});
- assert.deepEqual(JSON.parse(studio({store}).run('JSON.stringify({bpm:metronome.bpm,meter:metronome.meter})')),{bpm:132,meter:'6/8'},'Saved settings come back on the next visit');
+ s.run("setMetronomeBpm(132);setMetronomeMeter('6/8');setMetronomeSound('rim')");
+ assert.deepEqual(JSON.parse(store.data['fretwise.metronome.v1']),{bpm:132,meter:'6/8',clickSound:'rim'});
+ assert.deepEqual(JSON.parse(studio({store}).run('JSON.stringify({bpm:metronome.bpm,meter:metronome.meter,clickSound:metronome.clickSound})')),{bpm:132,meter:'6/8',clickSound:'rim'},'Saved settings come back on the next visit');
+});
+
+test('the sound picker matches Rhythm practice and saves its own choice',()=>{
+ const store=memoryStore({'fretwise.metronome.v1':'{"bpm":96,"meter":"6/8"}','fretwise.rhythm.v1':'{"clickSound":"cowbell"}'}),s=studio({store});
+ const picker=s.element('metro-panel').innerHTML.match(/<select id="metro-sound">([\s\S]*?)<\/select>/)[1];
+ assert.deepEqual([...picker.matchAll(/value="([^"]+)"/g)].map(match=>match[1]),JSON.parse(s.run('JSON.stringify(CLICK_SOUND_IDS)')));
+ assert.equal(s.element('metro-sound').value,'beep','Legacy settings use the default beep');
+ assert.equal(s.run('metronome.bpm'),96);
+ assert.equal(s.run('metronome.meter'),'6/8');
+ s.listeners.change.forEach(fn=>fn({target:{id:'metro-sound',value:'woodblock'}}));
+ assert.equal(s.element('metro-sound').value,'woodblock');
+ assert.equal(studio({store}).run('metronome.clickSound'),'woodblock');
+ assert.equal(studio({store}).run('rhythmOptions.clickSound'),'cowbell');
+ s.run("setMetronomeSound('unsupported')");
+ assert.equal(s.run('metronome.clickSound'),'woodblock');
+ store.data['fretwise.metronome.v1']='{"clickSound":"snare"}';
+ assert.equal(studio({store}).run('metronome.clickSound'),'beep');
+});
+test('woodblock schedules both sound sources and a sound change cancels them',async()=>{
+ const s=studio();
+ s.run("setMetronomeSound('woodblock')");
+ await s.run('startMetronome()');
+ assert.equal(s.started.length,2);
+ assert.ok(s.started.every(source=>close(source.at,.08)));
+ s.run("setMetronomeSound('off')");
+ assert.equal(s.run('metronome.running'),false);
+ assert.ok(s.started.every(source=>source.stopped));
+ await s.run('startMetronome()');
+ s.at(.8);
+ assert.equal(s.run('metronome.running'),true);
+ assert.ok(s.run('metronome.queue.length')>0,'Silent playback still schedules beat lights');
+ assert.equal(s.started.length,2,'Off schedules no audio');
+ s.run('stopMetronome()');
+});
+test('sampled clicks load only drums and Stop cancels a pending sample',async()=>{
+ const requests=[],s=studio({fetch:async url=>{
+  requests.push(url);
+  return {ok:true,json:async()=>[{key:'kick',velocity:110,rr:1,articulation:'hit',data:''}]};
+ }});
+ s.run("setMetronomeSound('kick')");
+ await s.run('startMetronome()');
+ assert.deepEqual(requests,['/assets/audio/studio/drums.json']);
+ assert.equal(s.started.length,1);
+ assert.equal(s.started[0].at,.08);
+ const drumBus=s.started[0].output.output;
+ s.run("navigate('scales');change('root',3)");
+ assert.equal(drumBus.disconnected,undefined,'Navigation keeps the queued drum click connected');
+ s.run('stopMetronome()');
+ assert.equal(s.started[0].stopped,true);
+});
+test('stopping during drum loading prevents a late start',async()=>{
+ let resolveFetch;
+ const s=studio({fetch:()=>new Promise(resolve=>{resolveFetch=resolve;})});
+ s.run("setMetronomeSound('hihat')");
+ const pending=s.run('startMetronome()');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(s.run('metronome.starting'),true);
+ s.run('stopMetronome()');
+ assert.equal(s.element('stop-all').disabled,true);
+ resolveFetch({ok:true,json:async()=>[]});
+ await pending;
+ assert.equal(s.run('metronome.running'),false);
+ assert.equal(s.started.length,0);
+});
+
+test('changing section while drums load keeps the metronome start pending',async()=>{
+ let resolveFetch;
+ const s=studio({fetch:()=>new Promise(resolve=>{resolveFetch=resolve;})});
+ s.run("setMetronomeSound('kick')");
+ const pending=s.run('startMetronome()');
+ await new Promise(resolve=>setImmediate(resolve));
+ s.run("navigate('scales')");
+ resolveFetch({ok:true,json:async()=>[{key:'kick',velocity:110,rr:1,articulation:'hit',data:''}]});
+ await pending;
+ assert.equal(s.run('metronome.running'),true);
+ assert.equal(s.started.length,1);
+ s.run('stopMetronome()');
 });
 
 // ---- Timing ----

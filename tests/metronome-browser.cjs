@@ -75,6 +75,24 @@ const server=http.createServer((req,res)=>{
    assert.equal(await page.textContent('#metro-toggle'),'♩ Metronome');
    await page.click('#stop-all');
 
+   // Match the Rhythm page and play a real drum sample through Web Audio.
+   await page.goto(url+'/#rhythm');
+   const options=selector=>page.locator(selector+' option').evaluateAll(nodes=>nodes.map(n=>[n.value,n.textContent]));
+   if(await page.isHidden('#metro-panel'))await page.click('#metro-toggle');
+   assert.deepEqual(await options('#metro-sound'),await options('#rhythm-click'));
+   await page.locator('#metro-sound').scrollIntoViewIfNeeded();
+   await inView('#metro-sound');
+   await page.selectOption('#metro-sound','kick');
+   await page.click('#metro-start');
+   await page.waitForFunction(()=>metronome.running&&metronome.nodes.some(source=>source.buffer));
+   await page.selectOption('#metro-sound','off');
+   assert.equal((await state()).running,false);
+   await page.click('#metro-start');
+   await page.waitForFunction(()=>document.querySelector('.metro-lights i.on'));
+   assert.equal(await page.evaluate(()=>metronome.nodes.length),0);
+   await page.click('#metro-start');
+   await page.selectOption('#metro-sound','woodblock');
+
    // Stop audio stops it.
    await page.click('#metro-toggle');if(await page.isHidden('#metro-panel'))await page.click('#metro-toggle');
    await page.click('#metro-start');await page.waitForTimeout(300);
@@ -85,6 +103,8 @@ const server=http.createServer((req,res)=>{
    // Settings come back on the next visit.
    await page.reload();
    s=await state();assert.equal(s.meter,'3/4');assert.equal(s.bpm,tapped);
+   await page.click('#metro-toggle');
+   assert.equal(await page.inputValue('#metro-sound'),'woodblock');
    assert.deepEqual(errors,[]);
    console.log(`PASS: ${width}×${height}: metronome fits, clicks, keeps going across pages and stops on other sound`);
    await context.close();

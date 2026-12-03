@@ -20,8 +20,12 @@ function chooseSample(bank,midi,velocity=90,articulation='sustain'){
  const layer=notes.reduce((best,e)=>Math.abs(e.velocity-velocity)<Math.abs(best-velocity)?e.velocity:best,notes[0].velocity),takes=notes.filter(e=>e.velocity===layer),counterKey=`${bank}:${key}:${layer}:${articulation}`,counter=sampleCounters.get(counterKey)||0;
  sampleCounters.set(counterKey,counter+1);return takes[counter%takes.length];
 }
-function sampledDrum(ctx,type,when,volume=.08,track=true,velocity=90){
- const e=chooseSample('drums',type,velocity,'hit');if(!e)throw Error('Drum samples are not ready');const src=ctx.createBufferSource(),g=ctx.createGain();src.buffer=e.buffer;g.gain.value=volume*3;src.connect(g);g.connect(sampleBus(ctx).input);src.start(when);if(track)keepSource(src,g);return src;
+// Live sounds use the transport tracker unless their player owns a separate lifecycle.
+function trackSampleSource(track,source,...nodes){
+ if(track)(typeof track==='function'?track:keepSource)(source,...nodes);
+}
+function sampledDrum(ctx,type,when,volume=.08,track=true,velocity=90,buses=sampleBuses){
+ const e=chooseSample('drums',type,velocity,'hit');if(!e)throw Error('Drum samples are not ready');const src=ctx.createBufferSource(),g=ctx.createGain();src.buffer=e.buffer;g.gain.value=volume*3;src.connect(g);g.connect(sampleBus(ctx,buses).input);src.start(when);trackSampleSource(track,src,g);return src;
 }
 function smoothSampleLoop(buffer){
  // Match the end of the sustain loop to the audio immediately before its start.
@@ -31,13 +35,13 @@ function smoothSampleLoop(buffer){
  let peak=0;for(let c=0;c<buffer.numberOfChannels;c++)for(const x of buffer.getChannelData(c))peak=Math.max(peak,Math.abs(x));
  if(peak>0)for(let c=0;c<buffer.numberOfChannels;c++){const d=buffer.getChannelData(c);for(let i=0;i<d.length;i++)d[i]*=.8/peak;}
 }
-function sampleBus(ctx){
- if(sampleBuses.has(ctx))return sampleBuses.get(ctx);
+function sampleBus(ctx,buses=sampleBuses){
+ if(buses.has(ctx))return buses.get(ctx);
  const comp=ctx.createDynamicsCompressor(),out=ctx.createGain(),delay=ctx.createDelay(1),feedback=ctx.createGain(),wet=ctx.createGain(),rolloff=ctx.createBiquadFilter();
  comp.threshold.value=-15;comp.knee.value=12;comp.ratio.value=3;comp.attack.value=.006;comp.release.value=.16;out.gain.value=.85;
  delay.delayTime.value=.23;feedback.gain.value=.23;wet.gain.value=.16;rolloff.type='lowpass';rolloff.frequency.value=2800;
  comp.connect(out);out.connect(ctx.destination);delay.connect(rolloff);rolloff.connect(feedback);feedback.connect(delay);rolloff.connect(wet);wet.connect(comp);
- const bus={input:comp,delay,nodes:[comp,out,delay,feedback,wet,rolloff]};sampleBuses.set(ctx,bus);return bus;
+ const bus={input:comp,delay,nodes:[comp,out,delay,feedback,wet,rolloff]};buses.set(ctx,bus);return bus;
 }
 function resetSampleAudio(ctx){const bus=sampleBuses.get(ctx);if(bus)bus.nodes.forEach(n=>n.disconnect());sampleBuses.delete(ctx);}
 function sampleVoice(ctx,midi,when,duration,volume,kind='clean',track=true,event=null){
@@ -52,7 +56,7 @@ function sampleVoice(ctx,midi,when,duration,volume,kind='clean',track=true,event
  let drive=null;if(kind==='warm'||kind==='lead'){drive=ctx.createWaveShaper();const curve=new Float32Array(1024);for(let i=0;i<curve.length;i++)curve[i]=Math.tanh((i/511.5-1)*(kind==='lead'?4.2:2.2))/Math.tanh(kind==='lead'?4.2:2.2);drive.curve=curve;drive.oversample='2x';cab.connect(drive);drive.connect(amp);}else cab.connect(amp);
  const bus=sampleBus(ctx);amp.connect(bus.input);if(event)amp.connect(bus.delay);
  src.start(when,event?.legato?.03:0);src.stop(when+life+.015);
- if(track)keepSource(src,amp,high,mid,cab,...(drive?[drive]:[]));
- if(variant&&bank!=='bass'&&life>.12){const releaseSample=chooseSample('guitar',midi,90,'release');if(releaseSample){const tail=ctx.createBufferSource(),g=ctx.createGain();tail.buffer=releaseSample.buffer;tail.playbackRate.value=2**((midi-releaseSample.key)/12);g.gain.value=volume*.12;tail.connect(g);g.connect(bus.input);tail.start(when+life);if(track)keepSource(tail,g);}}
+ trackSampleSource(track,src,amp,high,mid,cab,...(drive?[drive]:[]));
+ if(variant&&bank!=='bass'&&life>.12){const releaseSample=chooseSample('guitar',midi,90,'release');if(releaseSample){const tail=ctx.createBufferSource(),g=ctx.createGain();tail.buffer=releaseSample.buffer;tail.playbackRate.value=2**((midi-releaseSample.key)/12);g.gain.value=volume*.12;tail.connect(g);g.connect(bus.input);tail.start(when+life);trackSampleSource(track,tail,g);}}
  return src;
 }

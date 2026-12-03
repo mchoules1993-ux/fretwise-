@@ -89,9 +89,10 @@ const FEATURE_CATALOGUE=[
  'Open it from the Metronome button in the audio bar at the bottom of every page.',
  'Tempo from 40 to 220 BPM with – and + buttons, a slider and tap tempo.',
  'Time signatures 2/4, 3/4, 4/4, 5/4, 6/8, 7/8 and 12/8. Beat 1 is accented, and each group in 6/8, 7/8 and 12/8 has a lighter accent.',
+ 'Choose Beep, Woodblock, Rim click, Cowbell, Hi-hat, Kick or Off. The beat lights still work with sound off. Changing the sound stops playback.',
  'A light for each click shows where you are in the bar.',
  'It keeps going when you change section or key, and stops when you play anything else or press Stop audio.',
- 'Your last tempo and time signature are remembered in your browser on this device.'
+ 'Your last tempo, time signature and click sound are remembered in your browser on this device.'
  ]},
  {title:'Sound engine',description:'The audio tools used across the studio.',items:[
  '150 bundled CC0 samples: 82 guitar, 36 bass and 32 drum samples. Instrument banks load separately; sound credits and source licenses are retained.',

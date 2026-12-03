@@ -95,6 +95,8 @@ follow this checklist.
 Newest at the top. One short entry per task: date, who, what changed,
 PR, and status (open / merged / published).
 
+- 2026-12-03 · ChatGPT · Added the Rhythm practice click sounds to the standalone metronome, including Off with beat lights. The metronome saves its own sound choice and stops when the choice changes. · `codex/metronome-click-sounds` · open
+
 - 2026-11-27 · ChatGPT · Published `main` commit `d9d19b5abb0a42ee880bf3c8307e2a330e1a828a` as version 20. All ten required checks passed. The live rhythm controls and playback start were verified; audible output was not independently verified. · published
 
 - 2026-11-27 · Claude · Sound kit and unlimited loop for the rhythm trainer (owner asked for woodblock and other metronome sounds, the guitar tone optional, and no 8-bar limit). New shared `site/sound-kit.js`: woodblock, clave, cowbell, rim click and beep made in code; snare, hi-hat and kick from the existing drum samples (levels evened out); guitar note. The trainer has RHYTHM SOUND (default woodblock) and CLICK SOUND (default beep) pickers, saved in the browser only (`fretwise.rhythm.v1`); the count-in always clicks. BARS has “Until I stop”: bars are now scheduled just ahead while playing, and Stop in tap practice shows the score so far. Note-length demos keep the guitar note. New required check `tests/sound-kit.cjs`; `tests/rhythm-library.cjs` now 38 checks; browser check passed at 1280×800, 390×844, 844×390 and 320×568. Next: the metronome gets the same sound choice, then rhythm library 1b. Also tidied the log: removed a wrong “Owner published by hand” line I had added (ChatGPT published 5daaeec as version 19) and a duplicate phase 1a entry. · mchoules1993-ux/fretwise-#35 · merged and published
