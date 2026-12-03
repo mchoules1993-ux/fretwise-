@@ -1,5 +1,5 @@
 'use strict';
-// Shared sound kit: percussion for the rhythm trainer (and, later, the metronome).
+// Shared sound kit: percussion for the rhythm trainer and metronome.
 // Woodblock, clave, cowbell, rim click and beep are made in code with Web Audio, so nothing is
 // downloaded. Snare, hi-hat and kick reuse the Jam room drum samples; the guitar note reuses the
 // guitar samples (load them with getAudio({instruments:kitInstruments(ids)}) first).
@@ -40,20 +40,23 @@ function kitHiss(ctx,when,{filter,freq,q=1,peak,decay}){
  const src=ctx.createBufferSource(),f=ctx.createBiquadFilter(),g=kitEnvelope(ctx,when,peak,decay);
  src.buffer=kitNoiseBuffer(ctx);f.type=filter;f.frequency.value=freq;f.Q.value=q;src.connect(f);f.connect(g);src.start(when);src.stop(when+decay+.02);return [src,f,g];
 }
-function playKitSound(ctx,id,when,{accent='medium',duration=.2,track=true}={}){
+function playKitSound(ctx,id,when,{accent='medium',duration=.2,track=true,drumBuses}={}){
  const k=kitSound(id),a=KIT_ACCENTS[accent]||KIT_ACCENTS.medium,parts=[];
  if(k.source==='none')return;
  // level evens out the drum samples (the hi-hat and kick are much quieter than the snare); weak beats
  // use a firm layer, because the softest one is almost silent.
- if(k.source==='drums'){sampledDrum(ctx,k.sample,when,.1*a.gain*k.level,track,accent==='strong'?110:accent==='medium'?100:90);return;}
+ if(k.source==='drums'){sampledDrum(ctx,k.sample,when,.1*a.gain*k.level,track,accent==='strong'?110:accent==='medium'?100:90,drumBuses);return;}
  if(k.source==='guitar'){sampleVoice(ctx,69,when,duration,.3*a.gain,'clean',track);return;}
  const p=a.pitch,lvl=a.gain;
  if(k.id==='woodblock'){parts.push(kitTone(ctx,when,{freq:1000*p,from:1060*p,peak:.45*lvl,decay:.07}),kitHiss(ctx,when,{filter:'bandpass',freq:2000*p,q:6,peak:.15*lvl,decay:.012}));}
  else if(k.id==='clave')parts.push(kitTone(ctx,when,{freq:2500*p,peak:.35*lvl,decay:.045}));
  else if(k.id==='cowbell'){const f=ctx.createBiquadFilter(),g=kitEnvelope(ctx,when,.25*lvl,.3);f.type='bandpass';f.frequency.value=800*p;f.Q.value=2.5;f.connect(g);
-  for(const hz of [540,800])parts.push(kitTone(ctx,when,{freq:hz*p,type:'square',decay:.3,out:f}));parts.push([f,g]);}
+  const [low]=kitTone(ctx,when,{freq:540*p,type:'square',decay:.3,out:f});
+  const [high]=kitTone(ctx,when,{freq:800*p,type:'square',decay:.3,out:f});
+  parts.push([low],[high,f,g]);}
  else if(k.id==='rim'){parts.push(kitTone(ctx,when,{freq:1700*p,peak:.4*lvl,decay:.025}),kitHiss(ctx,when,{filter:'highpass',freq:2500,peak:.2*lvl,decay:.02}));}
  else parts.push(kitTone(ctx,when,{freq:KIT_BEEP[accent]||KIT_BEEP.medium,peak:{strong:.34,medium:.24,weak:.17}[accent]||.24,decay:.05}));
- // Track every sounding source so Stop audio can silence it, and disconnect it afterwards.
- if(track&&typeof keepSource==='function')for(const [src,...nodes] of parts)if(src.start)keepSource(src,...nodes);
+ // Each player can stop and disconnect the sources it owns.
+ const trackSource=typeof track==='function'?track:typeof keepSource==='function'&&keepSource;
+ if(track&&trackSource)for(const [src,...nodes] of parts)trackSource(src,...nodes);
 }

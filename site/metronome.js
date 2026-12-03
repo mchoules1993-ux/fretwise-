@@ -16,11 +16,12 @@ const METRONOME_METERS=[
  {id:'12/8',groups:[3,3,3,3],hint:'Twelve quick clicks in four groups of three. The feel of slow blues and many shuffles.'}
 ];
 const METRONOME_MIN=40,METRONOME_MAX=220,METRONOME_KEY='fretwise.metronome.v1';
-const METRONOME_DEFAULTS={bpm:80,meter:'4/4'};
-const METRONOME_SOUNDS={strong:{freq:1760,gain:.34},medium:{freq:1320,gain:.24},weak:{freq:1050,gain:.17}};
+const METRONOME_DEFAULTS={bpm:80,meter:'4/4',clickSound:'beep'};
 // Clicks are put on the audio clock a little ahead of time, so browser timer delays never move them.
 const METRONOME_AHEAD=.12,METRONOME_TICK_MS=25,METRONOME_TAP_RESET_MS=2000;
 
+// Section changes reset the studio sample bus while the metronome keeps playing.
+const metronomeDrumBuses=new WeakMap();
 const metronome={...METRONOME_DEFAULTS,running:false,starting:false,open:false,ctx:null,next:0,click:0,generation:0,timer:0,frame:0,nodes:[],queue:[],taps:[]};
 
 function metronomeMeter(id){return METRONOME_METERS.find(m=>m.id===id)||METRONOME_METERS.find(m=>m.id===METRONOME_DEFAULTS.meter);}
@@ -45,19 +46,24 @@ function tapTempoBpm(times){
 function metronomeStore(){try{return typeof localStorage==='undefined'?null:localStorage;}catch{return null;}}
 function loadMetronomeSettings(store=metronomeStore()){
  try{const saved=JSON.parse(store?.getItem(METRONOME_KEY)||'null');if(!saved||typeof saved!=='object')return {...METRONOME_DEFAULTS};
-  return {bpm:clampMetronomeBpm(saved.bpm),meter:METRONOME_METERS.some(m=>m.id===saved.meter)?saved.meter:METRONOME_DEFAULTS.meter};
+  return {
+   bpm:clampMetronomeBpm(saved.bpm),
+   meter:METRONOME_METERS.some(m=>m.id===saved.meter)?saved.meter:METRONOME_DEFAULTS.meter,
+   clickSound:CLICK_SOUND_IDS.includes(saved.clickSound)?saved.clickSound:METRONOME_DEFAULTS.clickSound
+  };
  }catch{return {...METRONOME_DEFAULTS};}
 }
 function saveMetronomeSettings(store=metronomeStore(),settings=metronome){
- try{store?.setItem(METRONOME_KEY,JSON.stringify({bpm:settings.bpm,meter:settings.meter}));}catch{}
+ try{store?.setItem(METRONOME_KEY,JSON.stringify({bpm:settings.bpm,meter:settings.meter,clickSound:settings.clickSound}));}catch{}
 }
 
 function metronomeRunning(){return metronome.running||metronome.starting;}
-function metronomeClick(ctx,when,accent){
- const s=METRONOME_SOUNDS[accent],o=ctx.createOscillator(),g=ctx.createGain();
- o.frequency.value=s.freq;g.gain.setValueAtTime(.0001,when);g.gain.linearRampToValueAtTime(s.gain,when+.002);g.gain.exponentialRampToValueAtTime(.0001,when+.05);
- o.connect(g);g.connect(ctx.destination);o.start(when);o.stop(when+.06);
- metronome.nodes.push(o);o.onended=()=>{o.disconnect();g.disconnect();metronome.nodes=metronome.nodes.filter(n=>n!==o);};
+function trackMetronomeSource(source,...nodes){
+ metronome.nodes.push(source);
+ source.onended=()=>{
+  source.disconnect();nodes.forEach(node=>node.disconnect());
+  metronome.nodes=metronome.nodes.filter(node=>node!==source);
+ };
 }
 function metronomePump(generation){
  if(generation!==metronome.generation||!metronome.running)return;
@@ -66,7 +72,8 @@ function metronomePump(generation){
  if(metronome.next<ctx.currentTime-.05)metronome.next=ctx.currentTime+.05;
  while(metronome.next<ctx.currentTime+METRONOME_AHEAD){
   const accents=metronomeAccents(metronome.meter),index=metronome.click%accents.length;
-  metronomeClick(ctx,metronome.next,accents[index]);metronome.queue.push({at:metronome.next,index});
+  playKitSound(ctx,metronome.clickSound,metronome.next,{accent:accents[index],track:trackMetronomeSource,drumBuses:metronomeDrumBuses});
+  metronome.queue.push({at:metronome.next,index});
   metronome.click=index+1;metronome.next+=60/metronome.bpm;
  }
  metronome.timer=setTimeout(()=>metronomePump(generation),METRONOME_TICK_MS);
@@ -80,7 +87,9 @@ function metronomeFrame(generation){
 async function startMetronome(){
  const generation=++metronome.generation;metronome.starting=true;updateMetronomeUI();
  stopAudio();
- let ctx=null;try{ctx=await getAudio({instruments:[],metronome:true,loadingMessage:'Starting the metronome…'});}catch{ctx=null;}
+ status('Starting the metronome…');
+ let ctx=null;
+ try{ctx=await getAudio({feedback:false,instruments:kitInstruments([metronome.clickSound]),isCurrent:()=>generation===metronome.generation});}catch{}
  if(generation!==metronome.generation)return;
  metronome.starting=false;
  if(!ctx){updateMetronomeUI();transportActive(playing||audioPending);status('The metronome could not start. Check your device volume and try again.');return;}
@@ -106,6 +115,11 @@ function setMetronomeMeter(id){
  metronome.meter=metronomeMeter(id).id;metronome.click=0;metronome.queue=[];saveMetronomeSettings();renderMetronomeLights();updateMetronomeUI();
  if(metronome.running)status(`Metronome · ${metronome.bpm} BPM · ${metronome.meter}`);
 }
+function setMetronomeSound(id){
+ if(!CLICK_SOUND_IDS.includes(id)||id===metronome.clickSound)return;
+ if(stopMetronome())status('Metronome stopped.');
+ metronome.clickSound=id;saveMetronomeSettings();updateMetronomeUI();
+}
 function tapMetronome(now=Date.now()){
  metronome.taps=[...metronome.taps.filter(t=>now-t<=METRONOME_TAP_RESET_MS*5),now].slice(-8);
  const bpm=tapTempoBpm(metronome.taps);
@@ -122,6 +136,7 @@ function metronomePanel(){
  <div class="metro-tempo"><button class="btn metro-step" id="metro-down" type="button" aria-label="1 BPM slower">–</button><label for="metro-bpm" class="metro-readout"><output id="metro-bpm-value">${metronome.bpm}</output> <span>BPM</span></label><button class="btn metro-step" id="metro-up" type="button" aria-label="1 BPM faster">+</button></div>
  <input id="metro-bpm" type="range" min="${METRONOME_MIN}" max="${METRONOME_MAX}" step="1" value="${metronome.bpm}" aria-valuetext="${metronome.bpm} clicks per minute">
  <div class="metro-row"><div class="field"><label for="metro-meter">TIME SIGNATURE</label><select id="metro-meter">${METRONOME_METERS.map(m=>`<option value="${m.id}"${m.id===metronome.meter?' selected':''}>${m.id}</option>`).join('')}</select></div><button class="btn" id="metro-tap" type="button">Tap tempo</button><button class="btn primary" id="metro-start" type="button" aria-pressed="false">▶ Start</button></div>
+ <div class="field"><label for="metro-sound">CLICK SOUND</label><select id="metro-sound">${CLICK_SOUND_IDS.map(id=>`<option value="${id}">${kitSound(id).name}</option>`).join('')}</select></div>
  <div class="metro-lights" id="metro-lights" aria-hidden="true"></div>
  <p class="tiny" id="metro-hint"></p>
  <p class="tiny metro-note">Playing anything else in the studio stops the metronome. Close this panel to see the page; the click keeps going.</p>`;
@@ -141,6 +156,7 @@ function updateMetronomeUI(){
  const value=byId('metro-bpm-value');if(value)value.textContent=metronome.bpm;
  const slider=byId('metro-bpm');if(slider){slider.value=metronome.bpm;slider.setAttribute('aria-valuetext',`${metronome.bpm} clicks per minute`);}
  const meter=byId('metro-meter');if(meter)meter.value=metronome.meter;
+ const sound=byId('metro-sound');if(sound)sound.value=metronome.clickSound;
  // In /8 time each click is a quick eighth note, so the same song needs a bigger number.
  const hint=byId('metro-hint');if(hint)hint.textContent=metronomeMeter(metronome.meter).hint+(metronome.meter.endsWith('/8')?' BPM counts every click, so try about 120–180.':'');
  if(!metronome.running)document.querySelectorAll('[data-metro-light]').forEach(e=>e.classList.remove('on'));
@@ -161,6 +177,8 @@ document.addEventListener('click',e=>{
  else if(b.id==='metro-tap')tapMetronome();
 });
 document.addEventListener('input',e=>{if(e.target.id==='metro-bpm')setMetronomeBpm(e.target.value);});
-document.addEventListener('change',e=>{if(e.target.id==='metro-meter')setMetronomeMeter(e.target.value);});
+document.addEventListener('change',e=>{if(e.target.id==='metro-meter')setMetronomeMeter(e.target.value);
+ else if(e.target.id==='metro-sound')setMetronomeSound(e.target.value);
+});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&metronome.open&&e.target.closest?.('#metro-panel')){setMetronomeOpen(false);document.getElementById('metro-toggle')?.focus();}});
 setupMetronome();
